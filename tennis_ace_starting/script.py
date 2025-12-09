@@ -13,7 +13,7 @@ import os
 script_dir = os.path.dirname(os.path.abspath(__file__))
 csv_path = os.path.join(script_dir, 'tennis_stats.csv')
 df_tennis = pd.read_csv(csv_path)
-print(df_tennis.head())
+# print(df_tennis.head())
 # print('Break points opportunities:')
 # print(df_tennis.BreakPointsOpportunities.unique())
 # print('Winnings:')
@@ -31,34 +31,62 @@ df_first_serve_points_won_per_year = df_tennis.groupby('Year')['FirstServePoints
 # plt.title('Mean of the First Serve Points Won Over the Years')
 # plt.show()
 
+
 # prediction through baseline models
-horizon = 7
+horizon = 3  # ridotto perché molti giocatori hanno pochi anni di dati
 
 models = [
     Naive(),
     HistoricAverage(),
-    WindowAverage(window_size=7),
-    SeasonalNaive(season_length=7)
+    WindowAverage(window_size=3),  # ridotto per adattarsi ai dati disponibili
+    SeasonalNaive(season_length=3)  # ridotto per adattarsi ai dati disponibili
 ]
-df_forecast = df_first_serve_points_won_per_year.reset_index()
-df_forecast.columns = ['ds', 'y']
+
+# Raggruppa per Player e Year per avere una serie temporale per ogni giocatore
+df_player_year = df_tennis.groupby(['Player', 'Year'])['FirstServePointsWon'].mean().reset_index()
+
+# Prepare data for StatsForecast con i nomi dei giocatori come unique_id
+df_forecast = df_player_year.copy()
+df_forecast.columns = ['unique_id', 'ds', 'y']
 df_forecast['ds'] = pd.to_datetime(df_forecast['ds'], format='%Y')
-df_forecast['unique_id'] = 'first_serve_points_won'
 sf = StatsForecast(models=models, freq="YE")
 sf.fit(df=df_forecast)
 preds = sf.predict(h=horizon)
 print(preds)
-# plot the forecasts
-plt.figure(figsize=(10, 6))
-plt.plot(df_forecast['ds'], df_forecast['y'], label='Historical Data', marker='o')
-plt.plot(preds['ds'], preds['Naive'], label='Naive Forecast', marker='_')
-plt.plot(preds['ds'], preds['HistoricAverage'], label='Historic Average Forecast', marker='s')
-plt.plot(preds['ds'], preds['WindowAverage'], label='Window Average Forecast', marker='.')
-plt.plot(preds['ds'], preds['SeasonalNaive'], label='Seasonal Naive Forecast', marker='d')
-plt.xlabel('Year')
-plt.ylabel('First Serve Points Won')
-plt.title('Forecasting First Serve Points Won')
-plt.legend()
+
+# Seleziona alcuni giocatori specifici per il grafico (es. i primi 5 con più dati)
+top_players = df_forecast.groupby('unique_id').size().nlargest(5).index.tolist()
+print(f"Giocatori selezionati per il grafico: {top_players}")
+
+# Filtra i dati per i giocatori selezionati
+df_plot = df_forecast[df_forecast['unique_id'].isin(top_players)]
+preds_plot = preds[preds['unique_id'].isin(top_players)]
+
+# plot the forecasts per ogni giocatore
+fig, axes = plt.subplots(len(top_players), 1, figsize=(12, 4*len(top_players)))
+
+for i, player in enumerate(top_players):
+    ax = axes[i] if len(top_players) > 1 else axes
+    
+    # Dati storici del giocatore
+    player_data = df_plot[df_plot['unique_id'] == player]
+    player_preds = preds_plot[preds_plot['unique_id'] == player]
+    
+    ax.plot(player_data['ds'], player_data['y'], label='Historical Data', marker='o', linewidth=2)
+    ax.plot(player_preds['ds'], player_preds['Naive'], label='Naive', marker='_', linestyle='--')
+    ax.plot(player_preds['ds'], player_preds['HistoricAverage'], label='Historic Average', marker='s', linestyle='--')
+    ax.plot(player_preds['ds'], player_preds['WindowAverage'], label='Window Average', marker='.', linestyle='--')
+    ax.plot(player_preds['ds'], player_preds['SeasonalNaive'], label='Seasonal Naive', marker='d', linestyle='--')
+    
+    ax.set_xlabel('Year')
+    ax.set_ylabel('First Serve Points Won')
+    ax.set_title(f'Forecast for {player}')
+    ax.legend(loc='upper right')
+    ax.grid(True, alpha=0.3)
+
+plt.tight_layout()
+plt.savefig('forecast_players.png', dpi=150)
+print("Grafico salvato come 'forecast_players.png'")
 plt.show()
 
 ## perform single feature linear regressions here:
